@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Gym Guide | Click a muscle, get the exercises</title><meta name="description" content="850 exercises on a 3D body, with the gear you need, a dumbbell picker, a progress chart and a plan for your week. Free.">
+<!-- address of the site: change it here if the final name is different -->
+<link rel="canonical" href="https://thegymguide.github.io/"><meta property="og:type" content="website"><meta property="og:site_name" content="Gym Guide"><meta property="og:url" content="https://thegymguide.github.io/"><meta property="og:title" content="Gym Guide | Click a muscle, get the exercises"><meta property="og:description" content="850 exercises on a 3D body, with the gear you need, a dumbbell picker, a progress chart and a plan for your week. Free."><meta property="og:image" content="https://thegymguide.github.io/og.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="A 3D body with the chest highlighted and a list of chest exercises"><meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#121514">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23121514'/><path d='M4 12h4v8H4zM24 12h4v8h-4zM9 8h4v16H9zM19 8h4v16h-4zM13 14h6v4h-6z' fill='%23f3f4f0'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css"></head><body>
+<h1 class="sr">Exercises for every muscle</h1>
+<header><button id="fit" class="text">Dumbbells</button><button id="prog" class="text">Progress</button><button id="week" class="text">My week</button></header>
+<main>
+<section class="stage" aria-label="Body">
+ <div class="fig"><img class="still" src="img/still.webp" alt=""><canvas id="stage" tabindex="0" role="img" aria-label="3D body. Drag or use the arrow keys to turn it, scroll, pinch or use + and - to zoom, press a muscle to see its exercises. The muscle menu does the same."></canvas></div>
+ <p id="joke" role="status"></p>
+ <div class="controls"><div id="views" role="group" aria-label="Turn the body"><button class="text" data-a="0">Front</button><button class="text" data-a="-1.5708">Side</button><button class="text" data-a="3.14159">Back</button><button class="text" id="skip" aria-pressed="false">Skip leg day</button></div>
+ <div id="zoom" role="group" aria-label="Zoom"><button class="text" data-z="-1" aria-label="Zoom out" disabled>&minus;</button><button class="text" data-z="1" aria-label="Zoom in">+</button></div></div>
+</section>
+<section class="panel" aria-label="Exercises">
+ <label class="title"><span class="sr">Muscle</span><select id="muscle"></select></label>
+ <div class="seg" id="mode" role="group" aria-label="Part of the workout"><button data-v="warm">Warm-up</button><button data-v="train">Exercises</button><button data-v="stretch">Stretch</button></div>
+ <div class="seg" id="kit" role="group" aria-label="Equipment"><button data-v="0">Bodyweight</button><button data-v="1">Dumbbells</button><button data-v="2">Full gym</button></div>
+ <div id="list"></div>
+ <button id="build" class="cta">Build my week</button>
+</section>
+</main>
+<dialog id="plan" aria-labelledby="pt"><div class="bar"><h2 id="pt">Your week</h2><button id="close" class="text">Close</button></div>
+ <div class="opts">
+  <div><span>Days a week</span><div class="seg" data-o="days"><button data-v="2">2</button><button data-v="3">3</button><button data-v="4">4</button><button data-v="5">5</button></div></div>
+  <div><span>What you have</span><div class="seg" data-o="kit"><button data-v="0">Bodyweight</button><button data-v="1">Dumbbells</button><button data-v="2">Full gym</button></div></div>
+  <div><span>Goal</span><div class="seg" data-o="goal"><button data-v="muscle">Muscle</button><button data-v="strength">Strength</button><button data-v="fit">Get fit</button></div></div>
+ </div>
+ <p class="note" id="note"></p><div id="days"></div>
+ <div class="foot"><button id="print" class="cta">Print it</button><button id="copy" class="text">Copy as text</button></div>
+ <p class="note">Saved in this browser. Equipment pictures are AI-generated. General training info, not medical advice. If something hurts, stop.</p>
+</dialog>
+<dialog id="fitd" aria-labelledby="ft"><div class="bar"><h2 id="ft">Pick your dumbbells</h2><button class="text shut">Close</button></div>
+ <div class="opts">
+  <div><span>Units</span><div class="seg" data-u><button data-v="lb">US (lb, ft)</button><button data-v="kg">Metric (kg, cm)</button></div></div>
+  <div><span>Strength table</span><div class="seg" data-f="sex"><button data-v="m">Men</button><button data-v="f">Women</button></div></div>
+  <div><span>Experience</span><div class="seg" data-f="lvl"><button data-v="0">New</button><button data-v="1">Months</button><button data-v="2">A year +</button></div></div>
+ </div>
+ <div class="nums" id="nums"></div>
+ <div id="fitout" aria-live="polite"></div>
+</dialog>
+<dialog id="progd" aria-labelledby="prt"><div class="bar"><h2 id="prt">Progress</h2><button class="text shut">Close</button></div>
+ <div class="opts"><div><span>Units</span><div class="seg" data-u><button data-v="lb">US (lb)</button><button data-v="kg">Metric (kg)</button></div></div>
+  <label class="add"><span>Write a set for</span><select id="logsel"></select></label></div>
+ <div id="logs"></div>
+ <p class="note">Your numbers stay in this browser. Clearing its data deletes them.</p>
+</dialog>
+<dialog id="gate" aria-labelledby="gt"><button id="gx" class="text">Close</button>
+ <form id="gf" novalidate><h2 id="gt">Open the details</h2>
+  <p>Paste the link to the X post about this site. Then follow the author, and technique and equipment open for every exercise.</p>
+  <input id="gi" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://x.com/..." aria-label="Link to the X post" aria-describedby="ge">
+  <p id="ge" role="alert"></p><button class="cta">Continue</button>
+  <p class="note">On X, press Share, then Copy link. <a id="gp" target="_blank" rel="noopener">Find the post</a></p></form>
+ <div id="gs" hidden><h2 id="gh" tabindex="-1">Follow to open</h2>
+  <p>The link works. Follow <span id="gu"></span> on X, then come back to this tab.</p>
+  <a id="gl" class="cta" target="_blank" rel="noopener"></a><button id="gd" class="text" hidden>I followed, open it</button></div>
+</dialog>
+<script type="module" src="app.js"></script></body></html>
