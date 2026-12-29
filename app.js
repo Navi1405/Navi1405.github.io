@@ -222,7 +222,7 @@ addEventListener('resize',()=>dirty=true);
 function setHover(m){if(m===hover)return;hover=m;cv.classList.toggle('hot',!!m);if(B){B.mat.uniforms.uH.value=m?1:0;if(m)B.paint(B.hov,m);dirty=true}}
 function draw(){if(B)B.paint(B.sel,muscle)}
 function turnTo(a){spin=false;if(B?.flat)a=Math.cos(a)>=0?0:Math.PI;goal=yaw+wrap(a-yaw)}
-function look(z,x,y){G.z=Math.min(ZMAX,Math.max(1,z));if(G.z<1.02)G.z=1;const lx=.5*(1-1/G.z),ly=G.z===1?0:Math.max(0,1-HALF/G.z);G.x=Math.min(lx,Math.max(-lx,x));G.y=Math.min(ly,Math.max(-ly,y));
+function look(z,x,y){const out=z<=G.z;G.z=Math.min(ZMAX,Math.max(1,z));if(out&&G.z<1.02)G.z=1;const lx=.5*(1-1/G.z),ly=G.z===1?0:Math.max(0,1-HALF/G.z);G.x=Math.min(lx,Math.max(-lx,x));G.y=Math.min(ly,Math.max(-ly,y));
  if(G.z>1)spin=false;fig.classList.toggle('zoomed',G.z>1);$('#zoom [data-z="1"]').disabled=G.z>=ZMAX;$('#zoom [data-z="-1"]').disabled=G.z<=1}
 // keeps the point under the cursor or between the fingers in place
 function zoomAt(z,cx,cy){const r=cv.getBoundingClientRect(),u=((cx-r.left)/r.width*2-1)*HALF*r.width/r.height,v=(1-(cy-r.top)/r.height*2)*HALF;z=Math.min(ZMAX,Math.max(1,z));look(z,G.x+u/G.z-u/z,G.y+v/G.z-v/z)}
@@ -323,8 +323,10 @@ function startLine(x){if(!LIFT[x.n])return[];const b=el('button',{className:'lin
 
 /* lock: details open after the visitor pastes the link to the post about this site.
    id: the number at the end of the post link. While it is empty, any post of this account opens the site. */
-const POST={user:'genneelcool',id:'2137663844956680482'};
-let opened=store.get('open',''),after=null;const isOpen=()=>opened===(POST.id||'any');
+const POST={user:'genneelcool',id:'2137921587777056894'};
+// people who unlocked the site with the earlier post stay in; its link is not accepted any more
+const BEFORE=['2137663844956680482'];
+let opened=store.get('open',''),after=null;const isOpen=()=>opened===(POST.id||'any')||BEFORE.includes(opened);
 // what the lock window says and shows: a piece of the real page behind it
 const PEEK={week:['Open your week','A training plan for the days you pick, with exercises, sets and reps. You can print it.'],prog:['Open your progress','Write down your sets and see on a chart how much stronger you got.'],fit:['Open your dumbbells','Enter your weight and height. You get the three pairs to take and a starting weight for each exercise.'],info:['Open the details','Technique, equipment and a video for each exercise, and the full recipe for each meal.']};
 function guard(what,go){if(isOpen())return go();after=go;const [t,p]=PEEK[what];$('#gt').textContent=t;$('#gw').textContent=p;const i=$('#peek');i.hidden=what==='info';if(!i.hidden)i.firstChild.src=`img/peek-${what}.webp`;$('#ge').textContent='';$('#gi').value='';$('#gate').showModal();$('#gate').scrollTop=0;gateStep()}
