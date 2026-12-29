@@ -1,3 +1,4 @@
+import {FOOD,GROUPS,START,build as cookUp,portion,sum,amount} from './meals.js';
 const N=['body','chest','shoulders','biceps','triceps','forearms','traps','lats','middle back','lower back','abdominals','glutes','abductors','quadriceps','adductors','hamstrings','calves','neck'];
 const LABEL={abdominals:'Abs',quadriceps:'Quads',adductors:'Inner thighs',abductors:'Outer hips'};
 const BACK=new Set(['triceps','traps','lats','middle back','lower back','glutes','hamstrings','calves']);
@@ -34,7 +35,80 @@ let T3,B=null,yaw=-.55,goal=-.55,spin=!calm,drag=null,mouse=null,dirty=true;
 const V={z:1,x:0,y:0},G={z:1,x:0,y:0},ZMAX=3.5,HALF=Math.tan(Math.PI/18)*5.75,touch=new Map();let pinch=null;
 // the one accent color comes from --lime in style.css
 const ACC=getComputedStyle(document.documentElement).getPropertyValue('--lime').trim().slice(1).match(/../g).map(h=>parseInt(h,16)/255);
+// fibres: -1 in the groove between two strands, +1 on top of a strand. Three thicknesses, each one fades out when it gets thinner than a pixel
+const STRANDS=`float h1(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+  float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
+  float layer(vec2 p,float w,float l,float fw){float k=1.-smoothstep(.38,.85,fw/w);return k<=0.?0.:(ns(vec2(p.x/w,p.y/l))*2.-1.)*k;}
+  float strands(vec2 p,float fw){p.x+=(ns(vec2(p.x/.03,p.y/.045))-.5)*.006;return clamp(layer(p,.0078,.16,fw)*.42+layer(p+7.,.0036,.12,fw)*.85+layer(p+3.,.0017,.08,fw)*.6,-1.,1.);}`;
+const LOOK=+(new URLSearchParams(location.search).get('look')??2);
 const wrap=a=>a-Math.round(a/(2*Math.PI))*2*Math.PI;
+/* direction of the fibres in every muscle, right side of the body (the left one is mirrored).
+   fan: fibres run from a point (x, y) like rays, r = typical distance from it. rod: they run along the line a-b around a limb, r = its radius, t = twist.
+   Result for a point: u = across the fibres, v = along them, both in model units */
+const FIB={chest:{fan:[.222,.462],r:.12},shoulders:{a:[.135,.67,-.03],b:[.247,.385,-.04],f:[1,0,0],r:.055},biceps:{a:[.222,.46,-.045],b:[.268,.26,-.045],f:[0,0,1],r:.04},triceps:{a:[.222,.46,-.045],b:[.268,.26,-.045],f:[.3,0,-1],r:.04},forearms:{a:[.262,.31,-.045],b:[.388,0,.035],f:[.7,0,.7],r:.035,t:.22},
+ traps:{fan:[.2,.585],r:.12},lats:{fan:[.205,.45],r:.16},'middle back':{fan:[.215,.505],r:.09},'lower back':{fan:[.07,.75],r:.5},glutes:{fan:[.2,-.07],r:.12},abductors:{side:[-.02,-.1],r:.16},adductors:{fan:[-.01,.09],r:.17},
+ quadriceps:{a:[.1,.14,0],b:[.108,-.44,.0],f:[.5,0,1],r:.07,t:.12},hamstrings:{a:[.09,.05,.01],b:[.108,-.46,.0],f:[0,0,-1],r:.065,t:-.08},calves:{a:[.112,-.33,-.01],b:[.123,-.70,-.05],f:[0,0,-1],r:.045},neck:{a:[0,.5,0],b:[0,.8,.03],f:[0,0,1],r:.06,t:.5}};
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],unit3=a=>{const l=Math.hypot(...a);return a.map(v=>v/l)},cross3=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+function fibre(name,x,y,z){x=Math.abs(x);
+ if(name==='abdominals'){if(x<.078&&z>0)return[x,y];const s=Math.atan2(x,z+.02)*.14;return[.8*s-.6*y,.6*s+.8*y]}
+ const k=FIB[name];if(!k)return[0,0];
+ if(k.fan||k.side){const dx=k.fan?x-k.fan[0]:z-k.side[0],dy=y-(k.fan||k.side)[1];// the cut of the angle looks away from the muscle
+  const a=k.fan&&k.fan[0]>.15?Math.atan2(dy,-dx):Math.atan2(dx,(k.side?1:-1)*dy);return[a*k.r,Math.hypot(dx,dy)]}
+ const w=k.w??=unit3([0,1,2].map(i=>k.b[i]-k.a[i])),e1=k.e1??=unit3(k.f.map((v,i)=>v-dot(k.f,w)*w[i])),e2=k.e2??=cross3(w,e1),p=[x-k.a[0],y-k.a[1],z-k.a[2]],v=dot(p,w);return[Math.atan2(dot(p,e2),dot(p,e1))*k.r+(k.t||0)*v,v]}
+/* movement. The model has no skeleton, so the joints are set here (right side, the left one is mirrored) and the shader bends the body around them.
+   J: joints. A pose is a set of angles in degrees: el elbow, sf arm forward, su arm up to the side, sy arm across, sh shrug (model units), sp spine, hg bend at the hips,
+   th thigh forward, kn knee, an foot, la leg to the side, hd head turn, br breath,
+   aa and ea the same as sf and el but opposite on the two arms, tw turn of the chest, sw weight to one side (model units), le lean to the side, hp head down */
+const J={S:[.185,.535,-.035],E:[.262,.30,-.047],W:[.365,.05,.015],H:[.095,.02,-.005],K:[.108,-.41,-.005],A:[.122,-.80,-.045],B:[.125,-.885,.06]};
+const KEYS=['el','sf','su','sy','sh','sp','hg','th','kn','an','la','hd','br','aa','ea','tw','sw','le','hp'];
+// [pose at the start of a rep, what a full rep adds]
+const MOVES={chest:[{sf:60,sy:-20,el:24},{sy:44}],shoulders:[{el:12},{su:54}],biceps:[{},{el:112}],triceps:[{sf:-28,el:92},{el:-88}],forearms:[{el:70},{el:28}],traps:[{},{sh:.04}],
+ lats:[{hg:34,sf:44,kn:14,th:10,an:4,el:8},{sf:-62,el:78}],'middle back':[{hg:34,sf:44,kn:14,th:10,an:4,el:8},{sf:-58,su:22,el:80}],'lower back':[{kn:10,th:7,an:3},{hg:52,sf:46}],abdominals:[{sf:20,el:80},{sp:36,sf:14}],
+ glutes:[{kn:12,th:8,an:4},{hg:52,sf:50}],hamstrings:[{kn:12,th:8,an:4},{hg:58,sf:54}],quadriceps:[{sf:30},{th:62,kn:84,an:22,hg:20,sf:42}],adductors:[{sf:30,la:9},{th:50,kn:70,an:20,hg:18,sf:38}],abductors:[{},{la:24}],calves:[{},{an:-32}],neck:[{hd:-34},{hd:68}]};
+const RAD=Math.PI/180,fw3=(p,a)=>{const c=Math.cos(a),q=Math.sin(a);return[p[0],c*p[1]+q*p[2],c*p[2]-q*p[1]]},sub=(a,b)=>a.map((v,i)=>v-b[i]),add=(a,b)=>a.map((v,i)=>v+b[i]);
+const pose=Object.fromEntries(KEYS.map(k=>[k,0]));let moving=!matchMedia('(prefers-reduced-motion:reduce)').matches,clock=0;
+// where the pelvis has to go so that the feet stay on the floor
+function root(p){const th=p.th*RAD,kn=p.kn*RAD,an=p.an*RAD,ft=th-kn+an,foot=add(add(J.H,fw3(sub(J.K,J.H),th)),add(fw3(sub(J.A,J.K),th-kn),fw3(sub(J.B,J.A),ft)));return[0,J.B[1]-foot[1],J.B[2]-foot[2]]}
+// small living movements: he breathes, shifts his weight, looks around, and now and then does one of these
+let demo=false,turnT=0,calmT=0,look1=0,next1=1.2,act=null,actT=0,nextAct=3.5,lastAct=-1;const eye={hd:0,hp:0,tw:0},mid1={...pose};
+const rnd=(a,b)=>a+Math.random()*(b-a),hump=(t,a,b)=>{const q=x=>{x=Math.min(1,Math.max(0,x));return x*x*(3-2*x)};return q(t/a)*q((1-t)/b)};
+const ACTS=[
+ {d:4.2,f:(e,t,s)=>({sf:9*e,aa:9*e*s,el:48*e,ea:48*e*s,hp:20*e,hd:16*e*s})},// looks at his hand
+ {d:3.4,f:(e,t)=>({sh:.017*e*Math.sin(t*Math.PI*4),su:3*e,el:8*e})},// rolls the shoulders
+ {d:4.4,f:(e,t,s)=>({tw:20*e*s,hd:30*e*s,aa:7*e*s,el:6*e})},// looks behind
+ {d:3.6,f:(e,t,s)=>({sp:-6*e,su:9*e,sf:-10*e,el:10*e,hp:-8*e})},// opens the chest
+ {d:4,f:(e,t,s)=>({hp:22*e,sp:3*e,el:14*e,sf:6*e})},// looks down at himself
+ {d:4,f:(e,t,s)=>({le:0,hd:s*24*e*Math.sin(t*Math.PI*3),hp:4*e})}];// shakes out the neck
+function idle(dt){const t=calmT+=dt,w=(f,p=0)=>Math.sin(t*f+p);
+ if(t>next1){next1=t+rnd(1.6,4.2);const a=Math.random()<.35?0:rnd(-1,1);eye.hd=a*50;eye.hp=rnd(-7,12);eye.tw=a*9}
+ const g={br:w(1.55),sw:.013*w(.42)+.005*w(.97,1),le:-1.1*w(.42)-.4*w(.97,1),su:-8.5+1.1*w(1.55,-.5)+.6*w(.6,2),sh:.0016*w(1.55),sf:1.5+2.6*w(.52,1.3),aa:3.4*w(.47,.4)+1*w(1.13),el:13+4*w(.61,2),ea:5*w(.53,3),tw:eye.tw+1.4*w(.37,2),hd:eye.hd+1.2*w(.8),hp:eye.hp+1*w(1.55,1),sp:.7*w(1.55,.4)};
+ if(!act&&t>nextAct){let i;do i=Math.floor(Math.random()*ACTS.length);while(i===lastAct);lastAct=i;act=ACTS[i];act.s=Math.random()<.5?-1:1;actT=t}
+ if(act){const q=(t-actT)/act.d;if(q>=1){act=null;nextAct=t+rnd(3,7)}else{const e=hump(q,.3,.35),o=act.f(e,q,act.s);g.hd*=1-e;g.hp*=1-e;for(const n in o)g[n]=(g[n]||0)+o[n]}}
+ return g}
+// the exercise of the chosen muscle, only while its button is on
+function rep(){const T=2.8,ph=clock%T/T,e=ph<.42?.5-.5*Math.cos(ph/.42*Math.PI):ph<.5?1:.5+.5*Math.cos((ph-.5)/.5*Math.PI),[a,b]=MOVES[muscle]||[{},{}],g={br:Math.sin(clock*1.7)};for(const n of KEYS)if(a[n]||b[n])g[n]=(a[n]||0)+(b[n]||0)*e;return g}
+function step(dt){clock+=dt;const g=demo?rep():moving?idle(dt):null,k=1-Math.exp(-dt*(demo?16:5.5));let d=0;if(!g){Object.assign(mid1,pose);return false}
+ for(const n of KEYS){mid1[n]+=((g[n]||0)-mid1[n])*k;const v=(mid1[n]-pose[n])*k;pose[n]+=v;d=Math.max(d,Math.abs(v)*(n==='sh'||n==='sw'?500:1))}return d>.0005}
+const f3=a=>`vec3(${a.map(v=>v.toFixed(4)).join(',')})`,EA=unit3(sub(J.W,J.S)),EX=unit3(cross3(unit3(sub(J.W,J.E)),[0,0,1]));
+const SKIN=`attribute float arm;uniform float P[19];uniform vec3 uR;
+  vec3 fw(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(p.x,c*p.y+s*p.z,c*p.z-s*p.y);}
+  vec3 rz(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.y,s*p.x+c*p.y,p.z);}
+  vec3 ry(vec3 p,float a){float c=cos(a),s=sin(a);return vec3(c*p.x-s*p.z,p.y,s*p.x+c*p.z);}
+  vec3 ax(vec3 p,vec3 k,float a){return p*cos(a)+cross(k,p)*sin(a)+k*dot(k,p)*(1.-cos(a));}
+  void bend(inout vec3 p,inout vec3 n){vec3 o=p;float s=p.x<0.?-1.:1.,D=.0174533,a,y=p.y,b=1.-arm;p.x*=s;n.x*=s;
+   p+=n*P[12]*.0035*exp(-pow((y-.44)/.12,2.))*b;
+   a=(P[0]+P[14]*s)*D*smoothstep(-.045,.045,dot(p-${f3(J.E)},${f3(EA)}))*smoothstep(.5,.9,arm);p=${f3(J.E)}+ax(p-${f3(J.E)},${f3(EX)},a);n=ax(n,${f3(EX)},a);
+   vec3 S=${f3(J.S)};p-=S;a=(P[1]+P[13]*s)*D*arm;p=fw(p,a);n=fw(n,a);a=P[2]*D*arm;p=rz(p,a);n=rz(n,a);a=P[3]*D*arm;p=ry(p,a);n=ry(n,a);p+=S;p.y+=P[4]*arm;
+   vec3 A=${f3(J.A)},K=${f3(J.K)},H=${f3(J.H)};
+   a=P[9]*D*(1.-smoothstep(-.85,-.76,y))*b;p=A+fw(p-A,a);n=fw(n,a);
+   a=-P[8]*D*(1.-smoothstep(-.47,-.35,y))*b;p=K+fw(p-K,a);n=fw(n,a);
+   float h=(1.-smoothstep(-.10,.07,y))*b;a=P[7]*D*h;p=H+fw(p-H,a);n=fw(n,a);
+   a=P[10]*D*h*smoothstep(0.,.05,o.x*s)*(o.x>0.||P[7]>1.?1.:0.);p=H+rz(p-H,a);n=rz(n,a);
+   p.x*=s;n.x*=s;
+   float hh=smoothstep(.60,.73,y)*b;vec3 Q=vec3(0.,.67,-.02);a=-P[18]*D*hh;p=Q+fw(p-Q,a);n=fw(n,a);a=P[11]*D*hh;p=ry(p,a);n=ry(n,a);
+   float up=max(smoothstep(.08,.45,y),arm);a=P[15]*D*up;p=ry(p,a);n=ry(n,a);a=P[17]*D*up;p=H*vec3(0.,1.,1.)+rz(p-H*vec3(0.,1.,1.),a);n=rz(n,a);p.x+=P[16]*max(smoothstep(-.85,-.02,y),arm);
+   a=-P[5]*D*max(smoothstep(.10,.42,y),arm);vec3 C=vec3(0.,.24,-.02);p=C+fw(p-C,a);n=fw(n,a);
+   a=-P[6]*D*max(smoothstep(-.08,.08,y),arm);p=vec3(0.,H.yz)+fw(p-vec3(0.,H.yz),a);n=fw(n,a);p+=uR;}`;
 async function body(){
  T3=await import('./vendor/three.module.js');const T=T3;
  const tex=u=>new T.TextureLoader().loadAsync(u);
@@ -52,9 +126,10 @@ async function body(){
   for(let i=0;i<nv;i++){const x=pos[i*3],y=pos[i*3+1];if(part[i]||y>-.01)continue;const w=st(.01,.17,-y)*(1-.75*st(.70,.82,-y))*.5*(y>-.13?st(0,.05,Math.abs(x)):1),f=Math.min(K-1.001,Math.max(0,bin(y)-.5)),k=Math.floor(f),t=f-k,cx=mean[k][0]*(1-t)+mean[k+1][0]*t,cz=mean[k][1]*(1-t)+mean[k+1][1]*t;
    const web=y>-.2?1-st(.012,.075,Math.abs(x)):0;slim[i*3]=(Math.sign(x)*cx-x)*w;slim[i*3+1]=Math.max(0,-.035-y)*web;slim[i*3+2]=(cz-pos[i*3+2])*w}}
  geo.setAttribute('slim',new T.BufferAttribute(slim,3));
- const mat=new T.ShaderMaterial({uniforms:{uT:{value:0},tf:{value:tf},tb:{value:tb},ts:{value:ts},uH:{value:0},uA:{value:new T.Vector3(...ACC)}},
-  vertexShader:`attribute vec3 slim;uniform float uT;attribute float sel,hov,part;varying float vS,vH,vA;varying vec3 vP,vN,vW,vV;void main(){vS=sel;vA=part;vH=hov;vP=position;vN=normal;vW=normalize(normalMatrix*normal);vec4 m=modelViewMatrix*vec4(position+slim*uT,1.);vV=normalize(-m.xyz);gl_Position=projectionMatrix*m;}`,
-  fragmentShader:`uniform sampler2D tf,tb,ts;uniform float uH;uniform vec3 uA;varying float vS,vH,vA;varying vec3 vP,vN,vW,vV;
+ const mat=new T.ShaderMaterial({uniforms:{uT:{value:0},tf:{value:tf},tb:{value:tb},ts:{value:ts},uH:{value:0},uA:{value:new T.Vector3(...ACC)},uM:{value:LOOK},P:{value:KEYS.map(()=>0)},uR:{value:new T.Vector3()}},
+  vertexShader:`attribute vec3 slim;uniform float uT;attribute float sel,hov,part,mus;attribute vec3 fib;varying vec3 vF;varying float vS,vH,vA,vM;varying vec3 vP,vN,vW,vV;${SKIN}void main(){vS=sel;vM=mus;vF=fib;vA=part;vH=hov;vP=position;vN=normal;vec3 q=position+slim*uT,nn=normal;bend(q,nn);vW=normalize(normalMatrix*nn);vec4 m=modelViewMatrix*vec4(q,1.);vV=normalize(-m.xyz);gl_Position=projectionMatrix*m;}`,
+  fragmentShader:`uniform sampler2D tf,tb,ts;uniform float uH,uM;uniform vec3 uA;varying float vS,vH,vA,vM;varying vec3 vF;varying vec3 vP,vN,vW,vV;
+${STRANDS}
   void main(){vec3 n=normalize(vW),v=normalize(vV);float nz=normalize(vN).z;
    float y=.5+vP.y*960./1850.,x=vP.x*960./966.;
    float photo=mix(texture2D(tb,vec2(.5-x,y)).r,texture2D(tf,vec2(.5+x,y)).r,smoothstep(-.12,.12,nz));
@@ -67,37 +142,61 @@ async function body(){
    float kz=smoothstep(.22,.68,abs(nz)),kx=smoothstep(.22,.68,abs(nx))*ok,k0=max(0.,1.-kz-kx),sp=pow(max(dot(n,h),0.),30.)*.05;
    float c=(lit*k0+(photo*kz+side2*kx)*(.80+.32*dif)+sp*(kz+kx))/(k0+kz+kx);
    vec3 col=c*vec3(.97,.99,1.04);
-   float t=min(1.,.40+c*1.75),hi=max(0.,c-.3)*1.2;vec3 lime=uA*t+hi*vec3(.5,.35,.6);
+   // muscle red: dark blood red in the grooves, flesh red on the bulk, pale where the light hits (tendon-like)
+   vec3 meat;
+   float m=smoothstep(.3,.7,vM);
+   float st=strands(vF.xy,max(fwidth(vF.x),1e-5))*smoothstep(0.,1.,vF.z),c2=c*(1.+st*.68);
+   meat=mix(vec3(.13,.025,.022),vec3(.64,.175,.14),smoothstep(.02,.36,c2));meat=mix(meat,vec3(.95,.62,.54),min(1.,smoothstep(.36,.95,c2)+max(0.,st)*.14));
+   if(uM<2.5)col=mix(mix(c*vec3(1.28,1.17,1.05),col,smoothstep(.58,.70,vP.y)),uM<1.5?meat:meat*.80,m);
+   float t=min(1.,.40+c*1.75),hi=max(0.,c-.3)*1.2;vec3 lime=uA*t+hi*vec3(.5,.35,.6);if(uM>1.5)lime=uM>2.5?meat*1.35:mix(meat*1.55,vec3(1.,.42,.32),.34)+hi*.10;
    col=mix(col,lime,smoothstep(.35,.65,vH)*.35*uH);col=mix(col,lime,smoothstep(.35,.65,vS));
-   float rim=pow(1.-max(dot(n,v),0.),3.);col+=vec3(.36,.39,.38)*rim*.55;
+   float rim=pow(1.-max(dot(n,v),0.),3.);col+=mix(vec3(.36,.39,.38),vec3(.34,.10,.08),m)*rim*.55;
    gl_FragColor=vec4(col,1.);}`});
+ // how much each point follows the arm: soft around the shoulder
+ {let w=Float32Array.from(part);for(let k=0;k<26;k++){const q=new Float32Array(nv),c=new Float32Array(nv);for(let i=0;i<idx.length;i+=3){const a=idx[i],b=idx[i+1],d=idx[i+2],t=w[a]+w[b]+w[d];q[a]+=t;q[b]+=t;q[d]+=t;c[a]+=3;c[b]+=3;c[d]+=3}for(let i=0;i<nv;i++)w[i]=q[i]/(c[i]||1)}geo.setAttribute('arm',new T.BufferAttribute(w,1));
+  geo.setAttribute('lab',new T.BufferAttribute(Float32Array.from(lab),1))}
+ // a press is checked by drawing the muscle numbers into one pixel, in the same pose as on the screen
+ const pmat=new T.ShaderMaterial({uniforms:mat.uniforms,vertexShader:`attribute vec3 slim;attribute float lab;uniform float uT;flat varying float vL;${SKIN}void main(){vL=lab;vec3 q=position+slim*uT,nn=normal;bend(q,nn);gl_Position=projectionMatrix*modelViewMatrix*vec4(q,1.);}`,fragmentShader:'flat varying float vL;void main(){gl_FragColor=vec4(vL/255.,1.,0.,1.);}'}),spot1=new T.WebGLRenderTarget(1,1),px1=new Uint8Array(4);
  const mesh=new T.Mesh(geo,mat),scene=new T.Scene(),cam=new T.PerspectiveCamera(20,1,.1,20);scene.add(mesh);cam.position.z=5.75;
  // where each muscle sits, right side of the body, for the label line
  const mid={};for(let i=0;i<nv;i++){const m=lab[i];if(!m)continue;const s=pos[i*3]>0?'R':'L',c=(mid[m]??={R:[0,0,0,0,0,0],L:[0,0,0,0,0,0]})[s];c[0]+=pos[i*3];c[1]+=pos[i*3+1];c[2]+=pos[i*3+2];c[3]++;c[4]+=nr[i*3]/127;c[5]+=nr[i*3+2]/127}
- function paint(at,m){const id=N.indexOf(m);let w=new Float32Array(nv);if(id>0){for(let i=0;i<nv;i++)w[i]=lab[i]===id?1:0;for(let k=0;k<4;k++){const s=new Float32Array(nv),c=new Float32Array(nv);for(let i=0;i<idx.length;i+=3){const a=idx[i],b=idx[i+1],d=idx[i+2],t=w[a]+w[b]+w[d];s[a]+=t;s[b]+=t;s[d]+=t;c[a]+=3;c[b]+=3;c[d]+=3}for(let i=0;i<nv;i++)w[i]=s[i]/(c[i]||1)}}at.array.set(w);at.needsUpdate=true;dirty=true}
+ function soft(on){let w=new Float32Array(nv);for(let i=0;i<nv;i++)w[i]=on(lab[i],i)?1:0;for(let k=0;k<4;k++){const s=new Float32Array(nv),c=new Float32Array(nv);for(let i=0;i<idx.length;i+=3){const a=idx[i],b=idx[i+1],d=idx[i+2],t=w[a]+w[b]+w[d];s[a]+=t;s[b]+=t;s[d]+=t;c[a]+=3;c[b]+=3;c[d]+=3}for(let i=0;i<nv;i++)w[i]=s[i]/(c[i]||1)}return w}
+ geo.setAttribute('mus',new T.BufferAttribute(soft((l,i)=>l>0||pos[i*3+1]>.2&&pos[i*3+1]<.62&&Math.abs(pos[i*3])>.09),1));
+ {const f=new Float32Array(nv*3);for(let i=0;i<nv;i++)if(lab[i]){const q=fibre(N[lab[i]],pos[i*3],pos[i*3+1],pos[i*3+2]);f[i*3]=q[0];f[i*3+1]=q[1]}
+  // third number: 0 where two muscles meet, so the strands end softly there
+  let e=new Float32Array(nv).fill(1);for(let i=0;i<idx.length;i+=3){const t=[idx[i],idx[i+1],idx[i+2]],[a,b,c]=t.map(k=>lab[k]);if(a!==b||b!==c)for(const k of t)e[k]=0}
+  for(let k=0;k<2;k++){const n=e.slice();for(let i=0;i<idx.length;i+=3){const m=Math.min(e[idx[i]],e[idx[i+1]],e[idx[i+2]])+.45;for(let j=0;j<3;j++)n[idx[i+j]]=Math.min(n[idx[i+j]],m)}e=n}
+  for(let i=0;i<nv;i++)f[i*3+2]=e[i];geo.setAttribute('fib',new T.BufferAttribute(f,3))}
+ function paint(at,m){const id=N.indexOf(m);at.array.set(id>0?soft(l=>l===id):new Float32Array(nv));at.needsUpdate=true;dirty=true}
  function size(){const r=cv.getBoundingClientRect();if(!r.width)return;ren.setSize(r.width,r.height,false);cam.aspect=r.width/r.height;cam.updateProjectionMatrix();dirty=true}
  new ResizeObserver(size).observe(cv);size();
- const ray=new T.Raycaster(),pt=new T.Vector2();
- // press test on a coarse copy: every hit is refined by the full mesh only when needed
  B={ren,scene,cam,mesh,lab,mid,mat,paint,sel,hov,T,
-  pick(e){const r=cv.getBoundingClientRect();pt.set((e.clientX-r.left)/r.width*2-1,1-(e.clientY-r.top)/r.height*2);mesh.updateMatrixWorld();ray.setFromCamera(pt,cam);const h=ray.intersectObject(mesh)[0];if(!h)return null;const f=h.face,m=[f.a,f.b,f.c].map(i=>lab[i]).find(Boolean);return m?N[m]:null}};
- fig.classList.add('ready');draw();let last=performance.now();
- ren.setAnimationLoop(t=>{const dt=Math.min(.05,(t-last)/1000);last=t;if(spin&&!drag)goal+=dt*.35;const d=goal-yaw;if(Math.abs(d)>.0004){yaw+=drag||calm?d:d*(1-Math.exp(-dt*7));dirty=true}
+  pick(e){const r=cv.getBoundingClientRect();mesh.material=pmat;cam.setViewOffset(r.width,r.height,e.clientX-r.left,e.clientY-r.top,1,1);ren.setRenderTarget(spot1);ren.setClearColor(0,0);ren.clear();ren.render(scene,cam);ren.readRenderTargetPixels(spot1,0,0,1,1,px1);ren.setRenderTarget(null);cam.clearViewOffset();mesh.material=mat;return px1[1]&&px1[0]?N[px1[0]]:null}};
+ fig.classList.add('ready');$('#show').hidden=false;draw();let last=performance.now();
+ ren.setAnimationLoop(t=>{const dt=Math.min(.05,(t-last)/1000);last=t;if(document.querySelector('dialog[open]'))return;if(spin&&!drag){turnT+=dt;goal=-.12-.5*Math.sin(turnT*.3)}if(step(dt)){mat.uniforms.P.value=KEYS.map(k=>pose[k]);mat.uniforms.uR.value.set(...root(pose));dirty=true}const d=goal-yaw;if(Math.abs(d)>.0004){yaw+=drag||calm?d:d*(1-Math.exp(-dt*7));dirty=true}
   const tg=skipped?1:0;if(Math.abs(tg-thin.v)>.0005||Math.abs(thin.s)>.002){thin.s+=((tg-thin.v)*70-thin.s*9)*dt;thin.v+=thin.s*dt;mat.uniforms.uT.value=thin.v;dirty=true}else if(mat.uniforms.uT.value!==tg){thin.v=mat.uniforms.uT.value=tg;thin.s=0;dirty=true}
   let moved=false;for(const k of ['z','x','y']){const e=G[k]-V[k];if(Math.abs(e)>.0003){V[k]+=calm||drag||pinch?e:e*(1-Math.exp(-dt*11));moved=true}}
   if(moved){cam.zoom=V.z;cam.position.x=V.x;cam.position.y=V.y;cam.updateProjectionMatrix();dirty=true}
   if(mouse&&!drag){const e=mouse;mouse=null;setHover(B.pick(e))}
-  if(!dirty)return;dirty=false;mesh.rotation.y=yaw;mesh.updateMatrixWorld();ren.render(scene,cam)})}
+  if(!dirty)return;dirty=false;mesh.rotation.y=yaw;mesh.updateMatrixWorld();ren.render(scene,cam);lead(spot())});
+ // where the chosen muscle is on screen now: the side of the body that faces the text
+ const vv=new T.Vector3(),nn=new T.Vector3();
+ function spot(){const g=mid[N.indexOf(muscle)];if(!g)return null;let best=null;for(const s of ['R','L']){const q=g[s];if(!q[3])continue;nn.set(q[4]/q[3],0,q[5]/q[3]).normalize().applyAxisAngle(new T.Vector3(0,1,0),yaw);if(nn.z<.12)continue;
+  vv.set(...posed([q[0]/q[3],q[1]/q[3],q[2]/q[3]],muscle)).applyMatrix4(mesh.matrixWorld).project(cam);const p={x:(vv.x+1)/2*cv.clientWidth,y:(1-vv.y)/2*cv.clientHeight};if(!best||p.x>best.x)best=p}return best}}
 /* no WebGL (for example, hardware acceleration is off in Chrome): the same body as two flat pictures, front and back */
 async function flatBody(){
  const c=cv.getContext('2d');if(!c)throw Error('no canvas');
- const W=966,H=1850,A=ACC.map(v=>v*255),px=async u=>{const i=new Image();i.src=u;await i.decode();const k=el('canvas',{width:W,height:H}),g=k.getContext('2d',{willReadFrequently:true});g.drawImage(i,0,0);return g.getImageData(0,0,W,H).data};
- const S=(await Promise.all([['img/front.webp','img/front-map.png'],['img/back.webp','img/back-map.png']].map(p=>Promise.all(p.map(px))))).map(([p,m])=>({p,m,k:el('canvas',{width:W,height:H}),old:true}));
+ const W=966,H=1850,px=async u=>{const i=new Image();i.src=u;await i.decode();const k=el('canvas',{width:W,height:H}),g=k.getContext('2d',{willReadFrequently:true});g.drawImage(i,0,0);return g.getImageData(0,0,W,H).data};
+ const S=(await Promise.all([['img/front.webp','img/front-map.png','img/front-fib.webp'],['img/back.webp','img/back-map.png','img/back-fib.webp']].map(p=>Promise.all(p.map(px))))).map(([p,m,f])=>({p,m,f,k:el('canvas',{width:W,height:H}),old:true}));
  let sel=0,hov=0;yaw=goal=0;spin=false;
+ const st=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
  // green is used as the brightness: it leaves out the red outline of the pictures
- function fill(s){const g=s.k.getContext('2d'),o=g.createImageData(W,H),d=o.data,{p,m}=s;for(let i=0;i<d.length;i+=4){if(!p[i+3])continue;const v=p[i+1],l=m[i];let r=v*.97,e=v*.99,b=Math.min(255,v*1.04);
-   if(l&&(l===sel||l===hov)){const n=v/255,t=Math.min(1,.4+n*1.75),h=Math.max(0,n-.3)*306,k=l===sel?1:.35;r+=(A[0]*t+h*.5-r)*k;e+=(A[1]*t+h*.35-e)*k;b+=(A[2]*t+h*.6-b)*k}
-   d[i]=r;d[i+1]=e;d[i+2]=b;d[i+3]=p[i]-p[i+1]>26?p[i+3]*.25:p[i+3]}g.putImageData(o,0,0);s.old=false}
+ function fill(s){const g=s.k.getContext('2d'),o=g.createImageData(W,H),d=o.data,{p,m,f}=s;for(let i=0;i<d.length;i+=4){if(!p[i+3])continue;const v=p[i+1],l=m[i];let r=v*.97,e=v*.99,b=Math.min(255,v*1.04);
+    const n=v/255*.95;if(l){// the same muscle red as on the 3D body
+    const s1=(f[i]-127.5)/127.5,n2=n*(1+s1*.68),u=st(.02,.36,n2),w=Math.min(1,st(.36,.95,n2)+Math.max(0,s1)*.14),R=(.13+.51*u)*(1-w)+.95*w,Gr=(.025+.15*u)*(1-w)+.62*w,Bl=(.022+.118*u)*(1-w)+.54*w,k=l===sel?1:l===hov?.35:0,h=Math.max(0,n-.3)*.12;
+    const mixk=(a,c)=>(a*.80*(1-k)+(a*1.55*.66+c*.34+h)*k)*255;r=mixk(R,1);e=mixk(Gr,.42);b=mixk(Bl,.32)}
+   else{const q=st(220,360,(i>>2)/W);r+=(v*1.24-r)*q;e+=(v*1.15-e)*q;b+=(v*1.05-b)*q}
+   d[i]=r;d[i+1]=e;d[i+2]=b;d[i+3]=p[i]-p[i+1]>26?p[i+3]*.25:p[i+3]}g.putImageData(o,0,0);s.old=false;let X=0,Y=0,n=0;for(let y=0;y<H;y+=6)for(let x=W>>1;x<W;x+=6)if(m[(y*W+x)*4]===sel){X+=x;Y+=y;n++}s.at=n>20?[X/n/W,Y/n/H]:null}
  const face=()=>S[Math.cos(yaw)>=0?0:1],box=()=>{const u=cv.clientHeight/2/HALF*V.z,w=W/960*u*Math.max(.02,Math.abs(Math.cos(yaw))),h=H/960*u;return{x:cv.clientWidth/2-V.x*u-w/2,y:cv.clientHeight/2+V.y*u-h/2,w,h}};
  const at={},hv={};B={flat:true,mid:{},sel:at,hov:hv,mat:{uniforms:{uH:{set value(v){if(!v&&hov){hov=0;S.forEach(s=>s.old=true)}}}}},
   paint(a,m){const id=N.indexOf(m);a===at?sel=id:hov=id;S.forEach(s=>s.old=true);dirty=true},
@@ -107,7 +206,19 @@ async function flatBody(){
  let last=performance.now();const step=t=>{requestAnimationFrame(step);const dt=Math.min(.05,(t-last)/1000);last=t;const d=goal-yaw;if(Math.abs(d)>.0004){yaw+=drag||calm?d:d*(1-Math.exp(-dt*9));dirty=true}
   for(const k of ['z','x','y']){const e=G[k]-V[k];if(Math.abs(e)>.0003){V[k]+=calm||drag||pinch?e:e*(1-Math.exp(-dt*11));dirty=true}}
   if(mouse&&!drag){const e=mouse;mouse=null;setHover(B.pick(e))}
-  if(!dirty)return;dirty=false;const s=face(),q=box(),r=cv.width/cv.clientWidth;if(s.old)fill(s);c.setTransform(r,0,0,r,0,0);c.clearRect(0,0,cv.clientWidth,cv.clientHeight);c.imageSmoothingQuality='high';c.drawImage(s.k,q.x,q.y,q.w,q.h)};requestAnimationFrame(step)}
+  if(!dirty)return;dirty=false;const s=face(),q=box(),r=cv.width/cv.clientWidth;if(s.old)fill(s);c.setTransform(r,0,0,r,0,0);c.clearRect(0,0,cv.clientWidth,cv.clientHeight);c.imageSmoothingQuality='high';c.drawImage(s.k,q.x,q.y,q.w,q.h);lead(s.at&&Math.abs(Math.cos(yaw))>.9?{x:q.x+s.at[0]*q.w,y:q.y+s.at[1]*q.h}:null)};requestAnimationFrame(step)}
+// the same bends for one point: the dot of the line stays on the moving muscle
+const ONARM={biceps:1,triceps:1,forearms:1,shoulders:.7},SHIN=new Set(['calves']),THIGH=new Set(['quadriceps','hamstrings','adductors']);
+function posed(p,m){const s=p[0]<0?-1:1,D=RAD,w=ONARM[m]||0,P=pose,rz=(p,a)=>{const c=Math.cos(a),q=Math.sin(a);return[c*p[0]-q*p[1],q*p[0]+c*p[1],p[2]]},ry=(p,a)=>{const c=Math.cos(a),q=Math.sin(a);return[c*p[0]-q*p[2],p[1],q*p[0]+c*p[2]]},at=(o,f)=>{p=add(o,f(sub(p,o)))};p=[p[0]*s,p[1],p[2]];const y=p[1];
+ if(m==='forearms')at(J.E,v=>{const a=(P.el+P.ea*s)*D,c=Math.cos(a),k=dot(EX,v)*(1-c),x=cross3(EX,v);return v.map((n,i)=>n*c+x[i]*Math.sin(a)+EX[i]*k)});
+ if(w){at(J.S,v=>ry(rz(fw3(v,(P.sf+P.aa*s)*D*w),P.su*D*w),P.sy*D*w));p[1]+=P.sh*w}
+ if(SHIN.has(m))at(J.K,v=>fw3(v,-P.kn*D));if(SHIN.has(m)||THIGH.has(m))at(J.H,v=>fw3(v,P.th*D));
+ p[0]*=s;if(!SHIN.has(m)&&!THIGH.has(m)){const f=w?1:Math.min(1,Math.max(0,(y-.08)/.37)),u=f*f*(3-2*f);p=ry(p,P.tw*D*u);at([0,J.H[1],J.H[2]],v=>rz(v,P.le*D*u))}{const f=w?1:Math.min(1,Math.max(0,(y+.85)/.83));p[0]+=P.sw*f*f*(3-2*f)}if(!SHIN.has(m)&&!THIGH.has(m)){if(w||y>.42)at([0,.24,-.02],v=>fw3(v,-P.sp*D));if(w||y>.03)at([0,J.H[1],J.H[2]],v=>fw3(v,-P.hg*D))}return add(p,root(P))}
+// thin line from the chosen muscle to its name
+function lead(p){const L=$('#lead'),wide=innerWidth>860;if(p&&wide){const c=cv.getBoundingClientRect(),t=$('#muscle').getBoundingClientRect(),x=c.left+p.x,y=c.top+p.y,ex=t.left-22,ey=t.top+t.height*.54;
+  if(y>70&&y<c.bottom-60&&x<ex-40){const k=Math.min(Math.abs(ey-y)*.7,(ex-x)*.5);L.firstElementChild.setAttribute('d',`M${x} ${y}L${ex-(ex-x-k)*.55-0} ${ey}L${ex} ${ey}`);L.lastElementChild.setAttribute('cx',x);L.lastElementChild.setAttribute('cy',y);L.classList.add('on');return}}
+ L.classList.remove('on')}
+addEventListener('resize',()=>dirty=true);
 function setHover(m){if(m===hover)return;hover=m;cv.classList.toggle('hot',!!m);if(B){B.mat.uniforms.uH.value=m?1:0;if(m)B.paint(B.hov,m);dirty=true}}
 function draw(){if(B)B.paint(B.sel,muscle)}
 function turnTo(a){spin=false;if(B?.flat)a=Math.cos(a)>=0?0:Math.PI;goal=yaw+wrap(a-yaw)}
@@ -132,6 +243,9 @@ cv.addEventListener('keydown',e=>{const d={ArrowLeft:-.4,ArrowRight:.4}[e.key];i
 $$('#views [data-a]').forEach(b=>b.onclick=()=>turnTo(+b.dataset.a));
 /* skip leg day: the legs of the body get thin until the visitor trains them again */
 let skipped=false;const thin={v:0,s:0};
+const moveText=()=>{const p=$('#move'),b=$('#show');p.textContent=moving||demo?'Pause':'Resume';b.textContent=demo?'Stop':'Show the move';b.setAttribute('aria-pressed',demo)};
+$('#move').onclick=()=>{moving=!(moving||demo);demo=false;moveText()};
+$('#show').onclick=()=>{demo=!demo;clock=0;if(demo)turnTo(facing(muscle));moveText()};moveText();
 $('#skip').onclick=()=>{skipped=!skipped;$('#skip').textContent=skipped?'Train legs':'Skip leg day';$('#skip').setAttribute('aria-pressed',skipped);const j=$('#joke');if(skipped)j.textContent='You by March.';j.classList.toggle('on',skipped);look(1,0,0);turnTo(-.35);if(calm)thin.v=+skipped;dirty=true};
 
 /* exercise list */
@@ -160,7 +274,7 @@ for(const k in LIFT)LIFT[k]=Object.fromEntries(LIFT[k].map(s=>[s[0],s.slice(1).s
 const ONE=new Set(['Standing Dumbbell Triceps Extension','One-Arm Dumbbell Row']);
 const PAIRS=[['Side Lateral Raise','Standing Dumbbell Triceps Extension'],['Dumbbell Bicep Curl','Dumbbell Shoulder Press'],['Dumbbell Bench Press','One-Arm Dumbbell Row','Stiff-Legged Dumbbell Deadlift']];
 const SIZES={kg:[1,2,3,4,5,6,7,8,9,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,44,46,48,50],lb:[2,3,5,8,10,12,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100,105,110]};
-const me=Object.assign({sex:null,lvl:0,w:null,h:null},store.get('me',{}));
+const me=Object.assign({sex:null,lvl:0,w:null,h:null,age:null,aim:'keep',act:1},store.get('me',{}));
 const ready=()=>me.sex&&me.w>=30&&me.w<=250&&me.h>=120&&me.h<=230;
 // above BMI 25 only 40% of the extra weight counts: fat does not press dumbbells
 const base=()=>{const top=25*(me.h/100)**2;return me.w>top?top+.4*(me.w-top):me.w};
@@ -204,14 +318,18 @@ function logBox(n,full,changed){const box=el('div',{className:'log'}),x=by.get(n
  draw();box.redraw=()=>draw();return box}
 function unitSeg(){const s=el('div',{className:'seg'},...['lb','kg'].map(u=>{const b=el('button',{textContent:u,type:'button',onclick:()=>setUnit(u)});b.dataset.v=u;b.setAttribute('aria-label',u==='lb'?'US units, pounds':'Metric units, kilograms');return b}));pressed(s,unit);return s}
 // every open exercise follows the chosen units at once
-function setUnit(u){unit=u;store.set('unit',u);units();$$('.log').forEach(l=>l.redraw?.());$$('.start').forEach(p=>{const n=startLine(by.get(p.dataset.n))[0];if(n)p.replaceWith(n)});if($('#fitd').open)fitForm();if($('#progd').open)progress()}
+function setUnit(u){unit=u;store.set('unit',u);units();$$('.log').forEach(l=>l.redraw?.());$$('.start').forEach(p=>{const n=startLine(by.get(p.dataset.n))[0];if(n)p.replaceWith(n)});if($('#fitd').open)fitForm();if($('#progd').open)progress();if($('#cald').open)calForm();if($('#food').open){units();menu(false)}}
 function startLine(x){if(!LIFT[x.n])return[];const b=el('button',{className:'link',textContent:ready()?'Change':'Which dumbbells should I take?',type:'button',onclick:openFit});const p=ready()?el('p',{className:'start'},`Start with about ${down(raw(x.n))} ${unit} ${ONE.has(x.n)?'(one dumbbell)':'in each hand'}. `,b):el('p',{className:'start'},b);p.dataset.n=x.n;return[p]}
 
 /* lock: details open after the visitor pastes the link to the post about this site.
    id: the number at the end of the post link. While it is empty, any post of this account opens the site. */
 const POST={user:'genneelcool',id:'2137663844956680482'};
 let opened=store.get('open',''),after=null;const isOpen=()=>opened===(POST.id||'any');
-function detail(row,n,x,log=true){const o=row.querySelector('.info');if(!o&&!isOpen()){after=()=>detail(row,n,x,log);$('#ge').textContent='';$('#gi').value='';$('#gate').showModal();gateStep();return}
+// what the lock window says and shows: a piece of the real page behind it
+const PEEK={week:['Open your week','A training plan for the days you pick, with exercises, sets and reps. You can print it.'],prog:['Open your progress','Write down your sets and see on a chart how much stronger you got.'],fit:['Open your dumbbells','Enter your weight and height. You get the three pairs to take and a starting weight for each exercise.'],info:['Open the details','Technique, equipment and a video for each exercise, and the full recipe for each meal.']};
+function guard(what,go){if(isOpen())return go();after=go;const [t,p]=PEEK[what];$('#gt').textContent=t;$('#gw').textContent=p;const i=$('#peek');i.hidden=what==='info';if(!i.hidden)i.firstChild.src=`img/peek-${what}.webp`;$('#ge').textContent='';$('#gi').value='';$('#gate').showModal();$('#gate').scrollTop=0;gateStep()}
+const locks=()=>document.body.classList.toggle('open',isOpen());locks();
+function detail(row,n,x,log=true){const o=row.querySelector('.info');if(!o&&!isOpen())return guard('info',()=>detail(row,n,x,log));
  o?o.remove():row.append(steps(x,log));n.setAttribute('aria-expanded',!o)}
 function check(v){const m=v.trim().match(/^(?:https?:\/\/)?(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com\/(\w+)(?:\/web)?\/status\/(\d{5,25})(?![\w])/i);
  if(!m)return v.trim()?'This is not a link to an X post.':'Paste the link first.';
@@ -223,7 +341,7 @@ $('#gf').onsubmit=e=>{e.preventDefault();const t=check($('#gi').value);$('#ge').
 function gateStep(){const two=store.get('link','')===(POST.id||'any');$('#gf').hidden=two;$('#gs').hidden=!two;$('#gate').setAttribute('aria-labelledby',two?'gh':'gt');(two?$('#gh'):$('#gi')).focus()}
 $('#gu').textContent='@'+POST.user;$('#gl').textContent='Follow @'+POST.user;$('#gl').href='https://x.com/intent/follow?screen_name='+POST.user;
 $('#gl').onclick=()=>setTimeout(()=>$('#gd').hidden=false,1500);
-$('#gd').onclick=()=>{opened=POST.id||'any';store.set('open',opened);const f=after;after=null;$('#gate').close();f?.()};
+$('#gd').onclick=()=>{opened=POST.id||'any';store.set('open',opened);locks();const f=after;after=null;$('#gate').close();f?.()};
 $('#gx').onclick=()=>$('#gate').close();
 function pressed(box,v){[...box.children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===String(v)))}
 const train=(m,k)=>{const a=ex.filter(x=>x.m===m&&x.q===k),b=a.filter(x=>x.k!=='stretching'||STAPLE.includes(x.n));return b.length?b:a};
@@ -239,9 +357,10 @@ function list(top=true){pressed($('#mode'),mode);$('#kit').hidden=mode!=='train'
   n.onclick=()=>detail(row,n,x);
   row.append(el('div',{className:'line'},n,el('span',{className:'tag',textContent:kit===2&&KIT[x.e]||''}),p));box.append(row)});
  if(!all&&r.length>max)box.append(el('button',{className:'name more',textContent:`Show all ${r.length}`,onclick(){all=true;list(false)}}))}
-function count(){$('#week').textContent=picks.size?`My week (${picks.size})`:'My week'}
-function choose(m,turn=true){muscle=m;all=false;hover=null;$('#muscle').value=m;
- if(turn)turnTo(BACK.has(m)?Math.PI-.35:m==='abductors'?-1.1:-.35);
+function count(){$('#week').firstChild.data=picks.size?`My week (${picks.size})`:'My week'}
+const facing=m=>BACK.has(m)?Math.PI-.35:m==='abductors'?-1.1:-.35;
+function choose(m,turn=true){if(m!==muscle&&demo){demo=false;moveText()}muscle=m;all=false;hover=null;$('#muscle').value=m;
+ if(turn)turnTo(facing(m));
  if(turn&&G.z>1&&B){const g=B.mid[N.indexOf(m)],q=g&&(g.R[3]?g.R:g.L);if(q)look(G.z,0,q[1]/q[3])}
  if(!ex.some(x=>x.m===m&&x.q===kit&&x.k!=='stretching'))kit=[0,1,2].find(k=>ex.some(x=>x.m===m&&x.q===k&&x.k!=='stretching'))??[0,1,2].find(k=>ex.some(x=>x.m===m&&x.q===k));
  draw();list()}
@@ -265,7 +384,7 @@ const save=()=>{store.set('plan',plan);store.set('opt',opt)};
 function sets(n){const x=by.get(n);if(x.k==='stretching'&&n!=='Superman')return'2 x 30 sec';if(['Plank','Side Bridge'].includes(n))return'3 x 30-60 sec';if(/^Isometric Neck/.test(n))return'3 x 10-20 sec';if(x.q===0)return'3 x max, minus 2';
  return opt.goal==='strength'?(x.c?'4 x 4-6':'3 x 8-10'):opt.goal==='fit'?'3 x 12-15':'3 x 8-12'}
 const REST={muscle:'Rest 90 seconds between sets.',strength:'Rest 2-3 minutes on the big lifts.',fit:'Rest 45-60 seconds between sets.'};
-function show(){$$('.opts .seg').forEach(s=>pressed(s,opt[s.dataset.o]));
+function show(){$$('#plan .opts .seg').forEach(s=>pressed(s,opt[s.dataset.o]));
  const bw=plan.some(d=>d.items.some(i=>by.get(i.n).q===0));
  $('#note').textContent=REST[opt.goal]+(opt.kit?' When you hit the top number on every set, add weight.':'')+(bw?' "Max, minus 2" means stop when you have 2 good reps left.':'')+(plan.some(d=>d.items.some(i=>/^(Pullups|Chin-Up)$/.test(i.n)))?' Pull-ups need a bar. No bar? Swap them.':'');
  $('#days').replaceChildren(...plan.map(d=>el('section',{className:'day'},el('h3',{textContent:d.t},el('span',{textContent:d.d[0]+d.d.slice(1).toLowerCase()})),...d.items.map(i=>{const row=el('div',{className:'row'}),n=el('button',{className:'name',textContent:i.n});n.setAttribute('aria-expanded',false);
@@ -275,17 +394,17 @@ function show(){$$('.opts .seg').forEach(s=>pressed(s,opt[s.dataset.o]));
   row.append(line);return row}))))}
 let sig=store.get('sig','');const now=()=>JSON.stringify([opt,[...picks]]);
 function week(fromKit){if(opt.kit===null)opt.kit=fromKit;if(!plan||sig!==now()){make();store.set('sig',sig=now())}show();const d=$('#plan');if(!d.open)d.showModal();d.scrollTop=0}
-$('#build').onclick=()=>{opt.kit=kit;week(kit)};$('#week').onclick=()=>week(kit);
-$$('.opts button').forEach(b=>b.onclick=()=>{const k=b.parentNode.dataset.o;opt[k]=k==='goal'?b.dataset.v:+b.dataset.v;if(k!=='goal')make();else save();store.set('sig',sig=now());show()});
+$('#build').onclick=()=>guard('week',()=>{opt.kit=kit;week(kit)});$('#week').onclick=()=>guard('week',()=>week(kit));
+$$('#plan .opts button').forEach(b=>b.onclick=()=>{const k=b.parentNode.dataset.o;opt[k]=k==='goal'?b.dataset.v:+b.dataset.v;if(k!=='goal')make();else save();store.set('sig',sig=now());show()});
 $('#close').onclick=()=>$('#plan').close();$('#print').onclick=()=>print();
 $('#copy').onclick=async e=>{const b=e.currentTarget,t=plan.map(d=>`${d.d}: ${d.t}\n`+d.items.map(i=>`  ${i.n}, ${sets(i.n)}`).join('\n')).join('\n\n');try{await navigator.clipboard.writeText(t);b.textContent='Copied'}catch{b.textContent='Could not copy'}setTimeout(()=>b.textContent='Copy as text',1800)};
 
 /* dumbbell picker */
 const units=()=>$$('[data-u]').forEach(s=>pressed(s,unit));let fitDirty=false;
-function fitForm(){units();$$('[data-f]').forEach(s=>pressed(s,me[s.dataset.f]));const F=(t,v,set)=>{const i=el('input',{inputMode:'decimal',autocomplete:'off',value:v});i.oninput=()=>{set(num(i.value));fitSave()};return el('label',{},t,i)};
- if(unit==='kg')$('#nums').replaceChildren(F('Weight, kg',me.w?show1(me.w):'',v=>me.w=v||null),F('Height, cm',me.h?String(Math.round(me.h)):'',v=>me.h=v||null));
- else{let t=me.h?Math.round(me.h/2.54):null,ft=t?Math.floor(t/12):null,inch=t?t%12:null;const put=()=>me.h=ft?(ft*12+(inch||0))*2.54:null;$('#nums').replaceChildren(F('Weight, lb',me.w?show1(me.w/LB):'',v=>me.w=v?v*LB:null),F('Height, ft',ft??'',v=>{ft=v;put()}),F('Inches',inch??'',v=>{inch=v;put()}))}
- fitShow()}
+function bodyFields(box,done,...extra){const F=(t,v,set)=>{const i=el('input',{inputMode:'decimal',autocomplete:'off',value:v});i.oninput=()=>{set(num(i.value));done()};return el('label',{},t,i)};const more=extra.map(a=>F(...a));
+ if(unit==='kg')box.replaceChildren(F('Weight, kg',me.w?show1(me.w):'',v=>me.w=v||null),F('Height, cm',me.h?String(Math.round(me.h)):'',v=>me.h=v||null),...more);
+ else{let t=me.h?Math.round(me.h/2.54):null,ft=t?Math.floor(t/12):null,inch=t?t%12:null;const put=()=>me.h=ft?(ft*12+(inch||0))*2.54:null;box.replaceChildren(F('Weight, lb',me.w?show1(me.w/LB):'',v=>me.w=v?v*LB:null),F('Height, ft',ft??'',v=>{ft=v;put()}),F('Inches',inch??'',v=>{inch=v;put()}),...more)}}
+function fitForm(){units();$$('[data-f]').forEach(s=>pressed(s,me[s.dataset.f]));bodyFields($('#nums'),fitSave);fitShow()}
 function fitSave(){store.set('me',me);fitDirty=true;fitShow()}
 function fitShow(){const o=$('#fitout');if(!ready()){const bad=(me.w&&(me.w<30||me.w>250))||(me.h&&(me.h<120||me.h>230));o.replaceChildren(el('p',{textContent:bad&&me.sex?'Check the numbers. The table covers adults of 30 to 250 kg and 120 to 230 cm.':'Fill in all the fields, and the weights show up here.'}));return}
  const p=[...new Set(PAIRS.map(g=>down(g.reduce((a,n)=>a+raw(n),0)/g.length)))],t=p.length>1?p.slice(0,-1).join(', ')+' and '+p.at(-1):p[0];
@@ -294,7 +413,7 @@ function fitShow(){const o=$('#fitout');if(!ready()){const bad=(me.w&&(me.w<30||
   el('p',{textContent:'These are estimates for 8 to 12 reps. If you cannot do 8 clean ones, go lighter. If 12 feel easy, take the next size.'}),
   el('p',{className:'note'},'Based on average lifts from ',el('a',{href:'https://strengthlevel.com/strength-standards',target:'_blank',rel:'noopener',textContent:'Strength Level'}),'. Height is used when weight is above BMI 25: then only part of the extra weight counts. For adults without injuries.'))}
 function openFit(){fitForm();const d=$('#fitd');if(!d.open)d.showModal();d.scrollTop=0}
-$('#fit').onclick=openFit;
+$('#fit').onclick=()=>guard('fit',openFit);
 $$('[data-f] button').forEach(b=>b.onclick=()=>{const k=b.parentNode.dataset.f;me[k]=k==='lvl'?+b.dataset.v:b.dataset.v;pressed(b.parentNode,me[k]);fitSave()});
 $$('[data-u] button').forEach(b=>b.onclick=()=>setUnit(b.dataset.v));
 $$('.shut').forEach(b=>b.onclick=()=>b.closest('dialog').close());
@@ -310,7 +429,52 @@ function progress(){units();const names=Object.keys(logs).filter(n=>by.has(n)).s
   const flip=o=>{const l=row.querySelector('.log');if(l)l.remove();if(o)row.append(logBox(n,true,()=>{upd();fitDirty=true}));b.setAttribute('aria-expanded',o)};
   b.onclick=()=>{const o=!row.querySelector('.log');openLog=o?n:null;flip(o)};row.append(el('div',{className:'line'},b,sum));flip(n===openLog);return row}):[el('p',{className:'empty',textContent:'No sets yet. Choose an exercise above and write the first one.'})]))}
 $('#logsel').onchange=e=>{if(!e.target.value)return;openLog=e.target.value;progress();const l=$('#logs .log');[...$$('#logs .log input')].find(i=>!i.value)?.focus();l?.scrollIntoView({block:'nearest'})};
-$('#prog').onclick=()=>{progress();const d=$('#progd');d.showModal();d.scrollTop=0};
+$('#prog').onclick=()=>guard('prog',()=>{progress();const d=$('#progd');d.showModal();d.scrollTop=0});
+
+/* calories a day. Mifflin-St Jeor x activity. Protein 1.6-2 g per kg (ISSN: 1.4-2.0 for people who train), fat 30% of calories, the rest is carbs.
+   above BMI 25 protein is counted from the adjusted weight, see base() */
+const ACT=[1.2,1.375,1.55,1.725],AIM={lose:[.85,2],keep:[1,1.6],gain:[1.1,1.8]};
+const calOk=()=>ready()&&me.age>=18&&me.age<=90;
+function target(){if(!calOk())return null;const bmr=10*me.w+6.25*me.h-5*me.age+(me.sex==='m'?5:-161),stay=bmr*ACT[me.act],thin=me.aim==='lose'&&me.w/(me.h/100)**2<18.5+1,[k,g]=AIM[thin?'keep':me.aim];
+ const low=me.sex==='m'?1500:1200,kcal=Math.round(Math.max(low,stay*k)/10)*10,p=Math.min(Math.round(base()*g),Math.round(kcal*.35/4)),f=Math.round(kcal*.3/9);return{kcal,p,f,c:Math.max(0,Math.round((kcal-p*4-f*9)/4)),stay:Math.round(stay/10)*10,thin}}
+function calForm(){units();$$('[data-c]').forEach(s=>pressed(s,me[s.dataset.c]));bodyFields($('#cnums'),calSave,['Age',me.age??'',v=>me.age=v||null]);calShow()}
+function calSave(){store.set('me',me);fitDirty=true;calShow()}
+function calShow(){const o=$('#calout'),t=target();if(!t){const bad=(me.w&&(me.w<30||me.w>250))||(me.h&&(me.h<120||me.h>230));
+  o.replaceChildren(el('p',{className:'wait',textContent:me.age&&me.age<18?'This calculator is for adults. Under 18 the body is still growing, so ask a doctor or a dietitian.':bad||me.age>90?'Check the numbers. It works for adults of 18 to 90 years, 30 to 250 kg and 120 to 230 cm.':'Choose men or women and fill in the numbers. Your day shows up here.'}));return}
+ const why=t.thin?'Your weight is already low for your height, so this is the amount to stay the same, not to lose.':me.aim==='lose'?(t.kcal<t.stay?`About ${t.stay-t.kcal} kcal less than you burn. Slow and steady.`:'This is the lowest amount we show without a doctor.'):me.aim==='gain'?`About ${t.kcal-t.stay} kcal more than you burn, so the muscle has something to grow from.`:'About as much as you burn in a day.';
+ const go=el('button',{className:'cta',type:'button',textContent:'Show my meals',onclick(){$('#cald').close();if(!$('#food').open)$('#meals').click();else menu()}});
+ o.replaceChildren(el('p',{className:'take',textContent:`${t.kcal.toLocaleString('en-US')} kcal a day`}),macros(t),el('p',{textContent:why}),go,
+  el('p',{className:'note'},'An estimate from the ',el('a',{href:'https://pubmed.ncbi.nlm.nih.gov/2305711/',target:'_blank',rel:'noopener',textContent:'Mifflin-St Jeor formula'}),' and ',el('a',{href:'https://pubmed.ncbi.nlm.nih.gov/28642676/',target:'_blank',rel:'noopener',textContent:'protein advice for people who train'}),'. Watch your weight for two weeks and adjust. Not for pregnancy, illness or eating disorders: ask a doctor.'))}
+$('#kcal').onclick=()=>{calForm();const d=$('#cald');d.showModal();d.scrollTop=0};$('#cald').addEventListener('close',()=>{if($('#food').open)menu(false)});
+$$('[data-c] button').forEach(b=>b.onclick=()=>{const k=b.parentNode.dataset.c;me[k]=k==='act'?+b.dataset.v:b.dataset.v;pressed(b.parentNode,me[k]);calSave()});
+
+/* meals: the visitor taps foods, dishes appear at once */
+const likes=new Set(store.get('likes',START).filter?.(k=>FOOD[k])??START);let size=store.get('size','regular'),type='all',lots=false;
+$('#foods').append(...Object.entries(GROUPS).map(([g,t])=>{const box=el('div',{className:'chips'},...Object.keys(FOOD).filter(k=>FOOD[k].g===g).map(k=>{const b=el('button',{textContent:FOOD[k].n,type:'button'});b.dataset.f=k;b.onclick=()=>{likes.has(k)?likes.delete(k):likes.add(k);liked()};return b}));return el('div',{className:'grp'},el('h3',{textContent:t}),box)}));
+function liked(){store.set('likes',[...likes]);lots=false;menu()}
+function macros(s,day){const tot=s.p*4+s.f*9+s.c*4||1,bar=el('i',{className:'mix'},...[['p',s.p*4],['f',s.f*9],['c',s.c*4]].map(([k,v])=>{const b=el('b',{className:k});b.style.flex=v/tot;return b}));bar.setAttribute('aria-hidden','true');
+ return el('div',{className:'mac'},bar,...[['p','Protein',s.p],['f','Fat',s.f],['c','Carbs',s.c]].map(([k,t,v])=>el('span',{className:k},`${t} `,el('strong',{textContent:v+' g'}))),...(day?[el('span',{className:'part',textContent:`${Math.round(s.kcal/day.kcal*100)}% of your day`})]:[]))}
+let openDish=null;
+function dish(d){const it=portion(d,size),s=sum(it),row=el('div',{className:'row dish'}),b=el('button',{className:'name',textContent:d.n});
+ const fill=()=>row.append(el('div',{className:'info'},el('h4',{textContent:'You need'}),el('ul',{className:'need'},...it.map(([f,q])=>el('li',{},el('span',{textContent:FOOD[f].n}),el('span',{textContent:amount(f,q,unit)})))),el('h4',{textContent:`How to make it, about ${d.m} min`}),el('ol',{},...d.s.map(t=>el('li',{textContent:t})))));
+ const flip=()=>{const o=row.querySelector('.info');if(!o&&!isOpen())return guard('info',flip);o?o.remove():fill();openDish=o?null:d.n;b.setAttribute('aria-expanded',!o)};
+ b.onclick=flip;row.append(el('div',{className:'line'},b,el('span',{className:'kcal',textContent:`${s.kcal} kcal`})),macros(s,target()));const o=openDish===d.n&&isOpen();b.setAttribute('aria-expanded',o);if(o)fill();return row}
+function menu(top=true){$$('#foods button').forEach(b=>b.setAttribute('aria-pressed',likes.has(b.dataset.f)));pressed($('#size'),size);pressed($('#type'),type);
+ const all=cookUp([...likes]),r=all.filter(d=>type==='all'||d.t===type),max=innerWidth>860?8:6;$('#clear').hidden=!likes.size;
+ $('#found').textContent=r.length?`${r.length} ${r.length===1?'meal':'meals'} from your food`:likes.size?'':'Tap a few foods and the meals show up here.';
+ {const t=target(),b=el('button',{className:'link',type:'button',textContent:t?'Change':'Count my calories',onclick:()=>$('#kcal').click()});$('#mine').replaceChildren(...(t?[el('p',{},`Your day: ${t.kcal.toLocaleString('en-US')} kcal, protein ${t.p} g, fat ${t.f} g, carbs ${t.c} g. `,b)]:[el('p',{},'How much should you eat a day? ',b)]))}
+ $('#jump').hidden=!r.length;$('#jump').textContent=`See ${r.length} ${r.length===1?'meal':'meals'}`;
+ const box=$('#menu');box.replaceChildren(...(lots?r:r.slice(0,max)).map(dish));
+ if(!lots&&r.length>max)box.append(el('button',{className:'name more',textContent:`Show all ${r.length}`,onclick(){lots=true;menu(false)}}));
+ // few dishes: say which food would open the most new ones
+ if(r.length<4&&likes.size){const n=l=>cookUp(l).filter(d=>type==='all'||d.t===type).length,best=Object.keys(FOOD).filter(k=>FOOD[k].g&&!likes.has(k)).map(k=>[k,n([...likes,k])-r.length]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,3);
+  if(best.length)box.append(el('p',{className:'hintmore',textContent:r.length?'Add one more food to get more:':'No meal from these yet. Add one more food:'}),el('div',{className:'chips'},...best.map(([k,q])=>el('button',{type:'button',textContent:`${FOOD[k].n} (+${q})`,onclick(){likes.add(k);liked()}}))));
+  else if(!r.length)box.append(el('p',{className:'hintmore',textContent:'No meal from these yet. Add a protein and something from carbs or vegetables.'}))}
+ if(top)$('.dishes').scrollTop=0}
+$('#jump').onclick=()=>$('.dishes').scrollIntoView({behavior:calm?'auto':'smooth'});new IntersectionObserver(e=>$('#jump').classList.toggle('off',e[0].isIntersecting),{rootMargin:'0px 0px -45% 0px'}).observe($('.dishes'));
+$('#clear').onclick=()=>{likes.clear();liked()};
+$$('#size button').forEach(b=>b.onclick=()=>{size=b.dataset.v;store.set('size',size);menu(false)});$$('#type button').forEach(b=>b.onclick=()=>{type=b.dataset.v;lots=false;menu()});
+$('#meals').onclick=()=>{units();menu();const d=$('#food');d.showModal();d.scrollTop=0};
 
 count();list();$('#muscle').value=muscle;
 const has3D=()=>{try{const g=document.createElement('canvas').getContext('webgl2');g?.getExtension('WEBGL_lose_context')?.loseContext();return!!g}catch{return false}};
