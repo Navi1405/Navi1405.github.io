@@ -323,9 +323,9 @@ function startLine(x){if(!LIFT[x.n])return[];const b=el('button',{className:'lin
 
 /* lock: details open after the visitor pastes the link to the post about this site.
    id: the number at the end of the post link. While it is empty, any post of this account opens the site. */
-const POST={user:'genneelcool',id:'2137921587777056894'};
-// people who unlocked the site with the earlier post stay in; its link is not accepted any more
-const BEFORE=['2137663844956680482'];
+const POST={user:'genneelcool',id:'2138296281017528360'};   // since 2026-12-30 the post about ifwarstarts.github.io
+// people who unlocked the site with the earlier posts stay in; their links are not accepted any more
+const BEFORE=['2137663844956680482','2137921587777056894'];
 let opened=store.get('open',''),after=null;const isOpen=()=>opened===(POST.id||'any')||BEFORE.includes(opened);
 // what the lock window says and shows: a piece of the real page behind it
 const PEEK={week:['Open your week','A training plan for the days you pick, with exercises, sets and reps. You can print it.'],prog:['Open your progress','Write down your sets and see on a chart how much stronger you got.'],fit:['Open your dumbbells','Enter your weight and height. You get the three pairs to take and a starting weight for each exercise.'],info:['Open the details','Technique, equipment and a video for each exercise, and the full recipe for each meal.']};
@@ -336,7 +336,7 @@ function detail(row,n,x,log=true){const o=row.querySelector('.info');if(!o&&!isO
 function check(v){const m=v.trim().match(/^(?:https?:\/\/)?(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com\/(\w+)(?:\/web)?\/status\/(\d{5,25})(?![\w])/i);
  if(!m)return v.trim()?'This is not a link to an X post.':'Paste the link first.';
  const user=m[1].toLowerCase(),own=user===POST.user||user==='i';
- return POST.id?(m[2]===POST.id?'':`This is another post. Use the one from @${POST.user}.`):user===POST.user?'':own?`Use the link that has ${POST.user} in it.`:`This is another post. Use the one from @${POST.user}.`}
+ return POST.id?(m[2]===POST.id?'':BEFORE.includes(m[2])?'This is our old post. Tap “Find the post” and copy the link of the new one.':`This is another post. Use the one from @${POST.user}.`):user===POST.user?'':own?`Use the link that has ${POST.user} in it.`:`This is another post. Use the one from @${POST.user}.`}
 $('#gp').href=`https://x.com/${POST.user}${POST.id?'/status/'+POST.id:''}`;
 $('#gf').onsubmit=e=>{e.preventDefault();const t=check($('#gi').value);$('#ge').textContent=t;if(t){$('#gi').focus();return}store.set('link',POST.id||'any');gateStep()};
 /* step 2: follow. The site cannot see who follows whom, so it trusts the visitor's word. */
