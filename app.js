@@ -321,29 +321,27 @@ function unitSeg(){const s=el('div',{className:'seg'},...['lb','kg'].map(u=>{con
 function setUnit(u){unit=u;store.set('unit',u);units();$$('.log').forEach(l=>l.redraw?.());$$('.start').forEach(p=>{const n=startLine(by.get(p.dataset.n))[0];if(n)p.replaceWith(n)});if($('#fitd').open)fitForm();if($('#progd').open)progress();if($('#cald').open)calForm();if($('#food').open){units();menu(false)}}
 function startLine(x){if(!LIFT[x.n])return[];const b=el('button',{className:'link',textContent:ready()?'Change':'Which dumbbells should I take?',type:'button',onclick:openFit});const p=ready()?el('p',{className:'start'},`Start with about ${down(raw(x.n))} ${unit} ${ONE.has(x.n)?'(one dumbbell)':'in each hand'}. `,b):el('p',{className:'start'},b);p.dataset.n=x.n;return[p]}
 
-/* lock: details open after the visitor pastes the link to the post about this site.
-   id: the number at the end of the post link. While it is empty, any post of this account opens the site. */
-const POST={user:'genneelcool',id:'2138638101677293645'};   // since 2026-12-31
-// people who unlocked the site with the earlier posts stay in; their links are not accepted any more
-const BEFORE=['2137663844956680482','2137921587777056894','2138296281017528360','2138396510911902110'];
-let opened=store.get('open',''),after=null;const isOpen=()=>opened===(POST.id||'any')||BEFORE.includes(opened);
+/* lock: details open after the visitor signs in with Google.
+   Paste the OAuth client ID here (Google Cloud console, type "Web application"). It is public, not a secret. */
+const GOOGLE_CLIENT_ID='';
+let user=store.get('user',null),after=null;const isOpen=()=>!!user?.sub;
 // what the lock window says and shows: a piece of the real page behind it
 const PEEK={week:['Open your week','A training plan for the days you pick, with exercises, sets and reps. You can print it.'],prog:['Open your progress','Write down your sets and see on a chart how much stronger you got.'],fit:['Open your dumbbells','Enter your weight and height. You get the three pairs to take and a starting weight for each exercise.'],info:['Open the details','Technique, equipment and a video for each exercise, and the full recipe for each meal.']};
-function guard(what,go){if(isOpen())return go();after=go;const [t,p]=PEEK[what];$('#gt').textContent=t;$('#gw').textContent=p;const i=$('#peek');i.hidden=what==='info';if(!i.hidden)i.firstChild.src=`img/peek-${what}.webp`;$('#ge').textContent='';$('#gi').value='';$('#gate').showModal();$('#gate').scrollTop=0;gateStep()}
-const locks=()=>document.body.classList.toggle('open',isOpen());locks();
+function guard(what,go){if(isOpen())return go();after=go;const [t,p]=PEEK[what];$('#gt').textContent=t;$('#gw').textContent=p;const i=$('#peek');i.hidden=what==='info';if(!i.hidden)i.firstChild.src=`img/peek-${what}.webp`;$('#ge').textContent='';$('#gate').showModal();$('#gate').scrollTop=0;googleButton()}
+const locks=()=>{document.body.classList.toggle('open',isOpen());$('#acct').hidden=!isOpen();$('#who').textContent=user?.email||''};locks();
 function detail(row,n,x,log=true){const o=row.querySelector('.info');if(!o&&!isOpen())return guard('info',()=>detail(row,n,x,log));
  o?o.remove():row.append(steps(x,log));n.setAttribute('aria-expanded',!o)}
-function check(v){const m=v.trim().match(/^(?:https?:\/\/)?(?:www\.|mobile\.|m\.)?(?:x|twitter)\.com\/(\w+)(?:\/web)?\/status\/(\d{5,25})(?![\w])/i);
- if(!m)return v.trim()?'This is not a link to an X post.':'Paste the link first.';
- const user=m[1].toLowerCase(),own=user===POST.user||user==='i';
- return POST.id?(m[2]===POST.id?'':BEFORE.includes(m[2])?'This is our old post. Tap “Find the post” and copy the link of the new one.':`This is another post. Use the one from @${POST.user}.`):user===POST.user?'':own?`Use the link that has ${POST.user} in it.`:`This is another post. Use the one from @${POST.user}.`}
-$('#gp').href=`https://x.com/${POST.user}${POST.id?'/status/'+POST.id:''}`;
-$('#gf').onsubmit=e=>{e.preventDefault();const t=check($('#gi').value);$('#ge').textContent=t;if(t){$('#gi').focus();return}store.set('link',POST.id||'any');gateStep()};
-/* step 2: follow. The site cannot see who follows whom, so it trusts the visitor's word. */
-function gateStep(){const two=store.get('link','')===(POST.id||'any');$('#gf').hidden=two;$('#gs').hidden=!two;$('#gate').setAttribute('aria-labelledby',two?'gh':'gt');(two?$('#gh'):$('#gi')).focus()}
-$('#gu').textContent='@'+POST.user;$('#gl').textContent='Follow @'+POST.user;$('#gl').href='https://x.com/intent/follow?screen_name='+POST.user;
-$('#gl').onclick=()=>setTimeout(()=>$('#gd').hidden=false,1500);
-$('#gd').onclick=()=>{opened=POST.id||'any';store.set('open',opened);locks();const f=after;after=null;$('#gate').close();f?.()};
+let gsi=null;
+const loadGoogle=()=>gsi??=new Promise((ok,no)=>{const s=el('script',{src:'https://accounts.google.com/gsi/client',async:true});s.onload=()=>{google.accounts.id.initialize({client_id:GOOGLE_CLIENT_ID,callback:signedIn});ok()};s.onerror=()=>{s.remove();gsi=null;no(Error('Google sign-in did not load'))};document.head.append(s)});
+async function googleButton(){const box=$('#gb');box.replaceChildren();if(!GOOGLE_CLIENT_ID){$('#ge').textContent='Google sign-in is not set up yet.';return}
+ try{await loadGoogle();google.accounts.id.renderButton(box,{type:'standard',theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:Math.min(400,box.clientWidth||300)})}
+ catch{$('#ge').textContent='Google sign-in did not load. Check your connection or ad blocker, then try again.'}}
+// There is no server, so the signature is not checked here: do not use this to protect private data
+function readToken(t){const b=atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')),c=JSON.parse(new TextDecoder().decode(Uint8Array.from(b,x=>x.charCodeAt(0))));
+ if(c.aud!==GOOGLE_CLIENT_ID||!['accounts.google.com','https://accounts.google.com'].includes(c.iss)||c.exp*1000<Date.now()||!c.sub)throw Error('Bad token');return{sub:c.sub,email:c.email}}
+function signedIn(r){try{user=readToken(r.credential)}catch{$('#ge').textContent='Sign-in did not work. Please try again.';return}
+ store.set('user',user);locks();const f=after,was=$('#gate').open;after=null;$('#gate').close();if(was)f?.()}
+$('#out').onclick=()=>{user=null;store.set('user',null);window.google?.accounts.id.disableAutoSelect();locks();list(false)};
 $('#gx').onclick=()=>$('#gate').close();
 function pressed(box,v){[...box.children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===String(v)))}
 const train=(m,k)=>{const a=ex.filter(x=>x.m===m&&x.q===k),b=a.filter(x=>x.k!=='stretching'||STAPLE.includes(x.n));return b.length?b:a};

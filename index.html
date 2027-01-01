@@ -6,7 +6,7 @@
 <link rel="icon" href="img/icon.svg" type="image/svg+xml"><link rel="icon" href="img/icon-64.png" sizes="64x64" type="image/png"><link rel="apple-touch-icon" href="img/icon-180.png">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=2"></head><body>
+<link rel="stylesheet" href="style.css?v=3"></head><body>
 <h1 class="sr">Exercises for every muscle</h1>
 <header><a class="logo" href="./" aria-label="Gym Guide, home"><img src="img/logo.svg" alt="" width="46" height="38"><span>Gym Guide</span></a><button id="meals" class="text">Meals</button><button id="kcal" class="text">Calories</button><button id="fit" class="text">Dumbbells<svg class="lk" viewBox="0 0 12 14" role="img" aria-label="locked"><path d="M3.2 6V4.2a2.8 2.8 0 0 1 5.6 0V6"/><rect x="1.2" y="6" width="9.6" height="7" rx="1.8"/></svg></button><button id="prog" class="text">Progress<svg class="lk" viewBox="0 0 12 14" role="img" aria-label="locked"><path d="M3.2 6V4.2a2.8 2.8 0 0 1 5.6 0V6"/><rect x="1.2" y="6" width="9.6" height="7" rx="1.8"/></svg></button><button id="week" class="text">My week<svg class="lk" viewBox="0 0 12 14" role="img" aria-label="locked"><path d="M3.2 6V4.2a2.8 2.8 0 0 1 5.6 0V6"/><rect x="1.2" y="6" width="9.6" height="7" rx="1.8"/></svg></button></header>
 <svg id="lead" aria-hidden="true"><path/><circle r="4"/></svg>
@@ -23,6 +23,7 @@
  <div class="seg" id="kit" role="group" aria-label="Equipment"><button data-v="0">Bodyweight</button><button data-v="1">Dumbbells</button><button data-v="2">Full gym</button></div>
  <div id="list"></div>
  <button id="build" class="cta">Build my week</button>
+ <p id="acct" class="note" hidden><span id="who"></span> <button id="out" class="text">Sign out</button></p>
 </section>
 </main>
 <dialog id="plan" aria-labelledby="pt"><div class="bar"><h2 id="pt">Your week</h2><button id="close" class="text">Close</button></div>
@@ -76,13 +77,9 @@
  <button id="jump" class="cta" hidden></button>
 </dialog>
 <dialog id="gate" aria-labelledby="gt"><button id="gx" class="text">Close</button>
- <form id="gf" novalidate><div id="peek" hidden><img alt=""></div><h2 id="gt">Open the details</h2>
-  <p id="gw"></p><p>It is free. Copy the link to our newest X post, about which degrees AI is killing. Paste it here, follow the author, and the whole site opens.</p>
-  <input id="gi" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://x.com/..." aria-label="Link to the X post" aria-describedby="ge">
-  <p id="ge" role="alert"></p><button class="cta">Continue</button>
-  <p class="note"><a id="gp" target="_blank" rel="noopener">Find the post</a>, press Share, then Copy link.</p></form>
- <div id="gs" hidden><h2 id="gh" tabindex="-1">Follow to open</h2>
-  <p>The link works. Follow <span id="gu"></span> on X, then come back to this tab.</p>
-  <a id="gl" class="cta" target="_blank" rel="noopener"></a><button id="gd" class="text" hidden>I followed, open it</button></div>
+ <div id="gf"><div id="peek" hidden><img alt=""></div><h2 id="gt">Open the details</h2>
+  <p id="gw"></p><p>It is free. Sign in with your Google account and the whole site opens.</p>
+  <div id="gb"></div><p id="ge" role="alert"></p>
+  <p class="note">Your name and email are not sent to us. Your sign-in is remembered only in this browser.</p></div>
 </dialog>
-<script type="module" src="app.js?v=6"></script></body></html>
+<script type="module" src="app.js?v=7"></script></body></html>
