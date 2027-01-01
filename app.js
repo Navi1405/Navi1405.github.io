@@ -323,7 +323,7 @@ function startLine(x){if(!LIFT[x.n])return[];const b=el('button',{className:'lin
 
 /* lock: details open after the visitor signs in with Google.
    Paste the OAuth client ID here (Google Cloud console, type "Web application"). It is public, not a secret. */
-const GOOGLE_CLIENT_ID='';
+const GOOGLE_CLIENT_ID='579132104699-bnq7k7hjta77u574fq9o93gr6aaejn4l.apps.googleusercontent.com';
 let user=store.get('user',null),after=null;const isOpen=()=>!!user?.sub;
 // what the lock window says and shows: a piece of the real page behind it
 const PEEK={week:['Open your week','A training plan for the days you pick, with exercises, sets and reps. You can print it.'],prog:['Open your progress','Write down your sets and see on a chart how much stronger you got.'],fit:['Open your dumbbells','Enter your weight and height. You get the three pairs to take and a starting weight for each exercise.'],info:['Open the details','Technique, equipment and a video for each exercise, and the full recipe for each meal.']};
