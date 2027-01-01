@@ -1,4 +1,8 @@
 import {FOOD,GROUPS,START,build as cookUp,portion,sum,amount} from './meals.js';
+import {firebaseConfig,ADMIN_EMAIL} from './firebase-config.js';
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
+import {getAuth,GoogleAuthProvider,signInWithCredential,onAuthStateChanged,signOut} from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js';
+import {getFirestore,doc,setDoc,serverTimestamp} from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 const N=['body','chest','shoulders','biceps','triceps','forearms','traps','lats','middle back','lower back','abdominals','glutes','abductors','quadriceps','adductors','hamstrings','calves','neck'];
 const LABEL={abdominals:'Abs',quadriceps:'Quads',adductors:'Inner thighs',abductors:'Outer hips'};
 const BACK=new Set(['triceps','traps','lats','middle back','lower back','glutes','hamstrings','calves']);
@@ -321,14 +325,13 @@ function unitSeg(){const s=el('div',{className:'seg'},...['lb','kg'].map(u=>{con
 function setUnit(u){unit=u;store.set('unit',u);units();$$('.log').forEach(l=>l.redraw?.());$$('.start').forEach(p=>{const n=startLine(by.get(p.dataset.n))[0];if(n)p.replaceWith(n)});if($('#fitd').open)fitForm();if($('#progd').open)progress();if($('#cald').open)calForm();if($('#food').open){units();menu(false)}}
 function startLine(x){if(!LIFT[x.n])return[];const b=el('button',{className:'link',textContent:ready()?'Change':'Which dumbbells should I take?',type:'button',onclick:openFit});const p=ready()?el('p',{className:'start'},`Start with about ${down(raw(x.n))} ${unit} ${ONE.has(x.n)?'(one dumbbell)':'in each hand'}. `,b):el('p',{className:'start'},b);p.dataset.n=x.n;return[p]}
 
-/* lock: details open after the visitor signs in with Google.
-   Paste the OAuth client ID here (Google Cloud console, type "Web application"). It is public, not a secret. */
+/* lock: details open after the visitor signs in with Google. Users are stored in Firebase Auth. */
 const GOOGLE_CLIENT_ID='579132104699-bnq7k7hjta77u574fq9o93gr6aaejn4l.apps.googleusercontent.com';
-let user=store.get('user',null),after=null;const isOpen=()=>!!user?.sub;
-// what the lock window says and shows: a piece of the real page behind it
+const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
+let user=null,after=null;const isOpen=()=>!!user?.uid;
 const PEEK={week:['Open your week','A training plan for the days you pick, with exercises, sets and reps. You can print it.'],prog:['Open your progress','Write down your sets and see on a chart how much stronger you got.'],fit:['Open your dumbbells','Enter your weight and height. You get the three pairs to take and a starting weight for each exercise.'],info:['Open the details','Technique, equipment and a video for each exercise, and the full recipe for each meal.']};
 function guard(what,go){if(isOpen())return go();after=go;const [t,p]=PEEK[what];$('#gt').textContent=t;$('#gw').textContent=p;const i=$('#peek');i.hidden=what==='info';if(!i.hidden)i.firstChild.src=`img/peek-${what}.webp`;$('#ge').textContent='';$('#gate').showModal();$('#gate').scrollTop=0;googleButton()}
-const locks=()=>{document.body.classList.toggle('open',isOpen());$('#acct').hidden=!isOpen();$('#who').textContent=user?.email||''};locks();
+const locks=()=>{document.body.classList.toggle('open',isOpen());$('#acct').hidden=!isOpen();$('#who').textContent=user?.email||'';const a=$('#admin');if(a)a.hidden=!(isOpen()&&user?.email===ADMIN_EMAIL)};
 function detail(row,n,x,log=true){const o=row.querySelector('.info');if(!o&&!isOpen())return guard('info',()=>detail(row,n,x,log));
  o?o.remove():row.append(steps(x,log));n.setAttribute('aria-expanded',!o)}
 let gsi=null;
@@ -336,12 +339,12 @@ const loadGoogle=()=>gsi??=new Promise((ok,no)=>{const s=el('script',{src:'https
 async function googleButton(){const box=$('#gb');box.replaceChildren();if(!GOOGLE_CLIENT_ID){$('#ge').textContent='Google sign-in is not set up yet.';return}
  try{await loadGoogle();google.accounts.id.renderButton(box,{type:'standard',theme:'filled_black',size:'large',shape:'pill',text:'continue_with',width:Math.min(400,box.clientWidth||300)})}
  catch{$('#ge').textContent='Google sign-in did not load. Check your connection or ad blocker, then try again.'}}
-// There is no server, so the signature is not checked here: do not use this to protect private data
-function readToken(t){const b=atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')),c=JSON.parse(new TextDecoder().decode(Uint8Array.from(b,x=>x.charCodeAt(0))));
- if(c.aud!==GOOGLE_CLIENT_ID||!['accounts.google.com','https://accounts.google.com'].includes(c.iss)||c.exp*1000<Date.now()||!c.sub)throw Error('Bad token');return{sub:c.sub,email:c.email}}
-function signedIn(r){try{user=readToken(r.credential)}catch{$('#ge').textContent='Sign-in did not work. Please try again.';return}
- store.set('user',user);locks();const f=after,was=$('#gate').open;after=null;$('#gate').close();if(was)f?.()}
-$('#out').onclick=()=>{user=null;store.set('user',null);window.google?.accounts.id.disableAutoSelect();locks();list(false)};
+async function remember(u){user={uid:u.uid,email:u.email||'',name:u.displayName||''};locks();
+ try{await setDoc(doc(db,'users',u.uid),{email:u.email||'',name:u.displayName||'',photo:u.photoURL||'',lastLogin:serverTimestamp(),createdAt:u.metadata?.creationTime||null},{merge:true})}catch(e){console.error('Could not save user',e)}}
+async function signedIn(r){try{const cred=GoogleAuthProvider.credential(r.credential);const {user:u}=await signInWithCredential(auth,cred);await remember(u)}catch{$('#ge').textContent='Sign-in did not work. Please try again.';return}
+ const f=after,was=$('#gate').open;after=null;$('#gate').close();if(was)f?.()}
+onAuthStateChanged(auth,u=>{if(u){remember(u);return}user=null;locks()});
+$('#out').onclick=async()=>{await signOut(auth);window.google?.accounts.id.disableAutoSelect();user=null;locks();list(false)};
 $('#gx').onclick=()=>$('#gate').close();
 function pressed(box,v){[...box.children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===String(v)))}
 const train=(m,k)=>{const a=ex.filter(x=>x.m===m&&x.q===k),b=a.filter(x=>x.k!=='stretching'||STAPLE.includes(x.n));return b.length?b:a};
